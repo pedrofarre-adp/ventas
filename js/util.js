@@ -38,6 +38,62 @@ export function repartirCuotas(total, n, desde, cada = 30) {
   return out;
 }
 
+/**
+ * Plan de cuotas de una venta nueva a partir de lo que pagó hoy (plan 007, R3 y R4). n incluye la cuota de hoy.
+ * - Sin seña: la cuota 1 es lo que pagó hoy, con fecha de hoy; el resto del precio se reparte en las n-1 cuotas
+ *   que siguen, cada 30 días desde hoy. Con 1 sola cuota, la cuota es el precio entero.
+ * - Con seña: el precio entero se reparte en n cuotas desde la fecha en que paga el resto de la 1ª cuota.
+ * Devuelve [] si todavía no se puede calcular (falta el precio, la fecha del resto, o lo de hoy no cierra).
+ */
+export function planCuotas({ precio, n, pagoHoy, esSena, fechaResto, hoy }) {
+  const total = aCentavos(precio);
+  const hoyC = aCentavos(pagoHoy);
+  if (!(n >= 1) || total <= 0) return [];
+  if (esSena) return fechaResto ? repartirCuotas(precio, n, fechaResto) : [];
+  if (n === 1) return [{ monto: deCentavos(total), vencimiento: hoy }];
+  if (hoyC <= 0 || hoyC >= total) return [];
+  return [{ monto: deCentavos(hoyC), vencimiento: hoy }, ...repartirCuotas(deCentavos(total - hoyC), n - 1, sumarDias(hoy, 30))];
+}
+
+/** Lo que se le sugiere al closer como "pagó hoy" sin seña: la 1ª de n partes iguales (822 en 2 → 411). */
+export function sugerirPagoHoy(precio, n) {
+  return repartirCuotas(precio, n, '2000-01-01')[0]?.monto ?? '';
+}
+
+/**
+ * Qué falta o no cierra en lo que pagó hoy y el plan de cuotas (las mismas reglas que exige la base).
+ * Devuelve una lista de textos para el closer; vacía si está todo bien.
+ */
+export function problemasPagoHoy({ precio, pagoHoy, esSena, fechaResto, hoy, cuotas }) {
+  const p = [];
+  const total = aCentavos(precio);
+  const hoyC = aCentavos(pagoHoy);
+  if (hoyC <= 0) p.push('Falta cuánto pagó hoy.');
+  if (esSena && !fechaResto) p.push('Falta la fecha en que paga el resto de la 1ª cuota.');
+  if (esSena && fechaResto && fechaResto <= hoy) p.push('La fecha del resto de la 1ª cuota tiene que ser después de hoy.');
+  if (!cuotas.length) return p;
+  if (cuotas.some((c) => aCentavos(c.monto) <= 0 || !c.vencimiento)) { p.push('Todas las cuotas necesitan monto y fecha.'); return p; }
+  if (total > 0 && sumaCentavos(cuotas) !== total) p.push('Las cuotas no suman el precio final.');
+  const c1 = aCentavos(cuotas[0].monto);
+  if (hoyC > 0 && esSena && hoyC >= c1) p.push('La seña tiene que ser menor que la 1ª cuota. Si pagó la cuota entera, no es seña: destildá "es una seña".');
+  if (hoyC > 0 && !esSena && hoyC !== c1) p.push('Lo que pagó hoy tiene que ser la 1ª cuota completa. Si es solo una parte, marcalo como seña.');
+  if (!esSena && cuotas[0].vencimiento !== hoy) p.push('Si pagó la 1ª cuota hoy, la 1ª cuota vence hoy.');
+  if (esSena && cuotas[0].vencimiento <= hoy) p.push('Con seña, la 1ª cuota vence el día que paga el resto (después de hoy).');
+  return p;
+}
+
+/** "V-0042", "v-42" o "v42" → "V-0042"; cualquier otra cosa → null. */
+export function normalizarCodigo(s) {
+  const m = String(s ?? '').trim().match(/^v-?\s*(\d{1,6})$/i);
+  return m ? 'V-' + m[1].padStart(4, '0') : null;
+}
+
+/** Mail en minúsculas y sin espacios (como lo guarda la base). '' si no parece un mail. */
+export function normalizarMail(s) {
+  const m = String(s ?? '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m) ? m : '';
+}
+
 export function sumaCentavos(cuotas) {
   return cuotas.reduce((s, c) => s + aCentavos(c.monto), 0);
 }

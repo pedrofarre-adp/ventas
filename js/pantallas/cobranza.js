@@ -23,7 +23,7 @@ export async function cobranza(raiz) {
       <td>${fechaCorta(f.vencimiento)}${f.dias_atraso > 0 ? `<br>${insignia(`hace ${f.dias_atraso} días`, f.caida ? 'mal' : 'aviso')}` : ''}</td>
       <td>${f.ultima_novedad_tipo ? `${esc(NOVEDADES[f.ultima_novedad_tipo])}${f.ultima_novedad_nota ? `: ${esc(f.ultima_novedad_nota)}` : ''} <small>(${esc(f.ultima_novedad_estado)})</small>` : '—'}
         ${f.fecha_propuesta_pendiente ? `<br><small>Propone el ${fechaCorta(f.fecha_propuesta_pendiente)}, pendiente de aprobar</small>` : ''}</td>
-      <td class="acciones"><a class="boton chico principal" href="#/cobro?venta=${f.venta_id}">Pagó</a>
+      <td class="acciones"><a class="boton chico principal" href="#/cargar?venta=${f.venta_id}">Pagó</a>
         <button type="button" class="chico secundario nov" data-tipo="cambio_fecha">Cambia la fecha</button>
         <button type="button" class="chico secundario nov" data-tipo="sin_contacto">No lo puedo contactar</button>
         <button type="button" class="chico peligro nov" data-tipo="no_sigue">No quiere seguir pagando</button></td></tr>`).join('')}</tbody></table>` : '<p class="ayuda">Nada por acá.</p>';

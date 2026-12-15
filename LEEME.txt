@@ -1,2 +1,0 @@
-supabase-js 2.120.0 (UMD, sin modificar). Copiado de https://www.npmjs.com/package/@supabase/supabase-js (licencia MIT).
-Se incluye en el repo para que la página no dependa de un CDN externo.

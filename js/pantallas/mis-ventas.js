@@ -1,6 +1,7 @@
 // Pantallas "Mis ventas" (lista con saldo) y detalle de una venta.
-import { sb, datos, esAdmin, miMail } from '../api.js';
-import { $, $$, aviso, insignia, ESTADOS } from '../ui.js';
+import { sb, datos, esAdmin, miMail, urlComprobante } from '../api.js';
+import { puedeCobrar } from './cobro.js';
+import { $, $$, aviso, errorVisible, insignia, ESTADOS } from '../ui.js';
 import { esc, usd, fechaCorta } from '../util.js';
 
 export async function misVentas(raiz) {
@@ -30,7 +31,7 @@ export async function detalleVenta(raiz, params) {
   const [[v], cuotas, cobros, novedades] = await Promise.all([
     datos(sb.from('saldo_ventas').select('*').eq('venta_id', id)),
     datos(sb.from('cuotas_estado').select('*').eq('venta_id', id).order('numero')),
-    datos(sb.from('cobros').select('id, monto, fecha, medio, es_sena, verificacion, alerta, motivo_verificacion, cargado_por').eq('venta_id', id).order('fecha')),
+    datos(sb.from('cobros').select('id, monto, fecha, medio, es_sena, verificacion, alerta, motivo_verificacion, cargado_por, comprobante_path').eq('venta_id', id).order('fecha')),
     datos(sb.from('novedades_cuota').select('tipo, nota, fecha_propuesta, estado, creada_en, cuota_id').order('creada_en', { ascending: false })),
   ]);
   if (!v) { $('#detalle').innerHTML = '<p>No encontré esa venta.</p>'; return; }
@@ -42,14 +43,19 @@ export async function detalleVenta(raiz, params) {
     <h1><span id="detalle-codigo">${esc(v.codigo)}</span> · ${esc(v.cliente)} ${insignia(txt, cls)}</h1>
     <section class="tarjeta"><p>${esc(v.cliente_mail || '')} · closer ${esc(v.closer_mail)} · vendida el ${fechaCorta(v.vendida_en)}</p>
       <p>Precio final <b>${usd(v.precio_final)}</b> · cobrado <b>${usd(v.cobrado)}</b> · falta <b>${usd(v.pendiente)}</b>${v.reembolsado > 0 ? ` · reembolsado ${usd(v.reembolsado)}` : ''}</p>
-      <p><a class="boton principal" href="#/cobro?venta=${v.venta_id}">Cargar un cobro</a></p></section>
+      ${Number(v.pendiente) > 0 && puedeCobrar(v) ? `<p><a class="boton principal" href="#/cargar?venta=${v.venta_id}">Cargar un cobro</a></p>` : ''}</section>
     <section class="tarjeta"><h2>Cuotas</h2><table class="tabla"><thead><tr><th>Cuota</th><th>Monto</th><th>Vence</th><th>Cobrado</th><th>Estado</th></tr></thead><tbody>
       ${cuotas.map((c) => `<tr><td>${c.numero}/${c.total_cuotas}</td><td>${usd(c.monto)}</td><td>${fechaCorta(c.vencimiento)}${c.fecha_movida ? ' <small>(fecha cambiada)</small>' : ''}</td><td>${usd(c.cobrado)}</td>
         <td>${c.pagada ? insignia('pagada', 'ok') : insignia('falta ' + usd(c.pendiente), '')}</td></tr>`).join('')}</tbody></table></section>
-    <section class="tarjeta"><h2>Cobros</h2>${cobros.length ? `<table class="tabla"><thead><tr><th>Fecha</th><th>Monto</th><th>Medio</th><th>Verificación</th><th>Nota del sistema</th></tr></thead><tbody>
+    <section class="tarjeta"><h2>Cobros</h2>${cobros.length ? `<table class="tabla"><thead><tr><th>Fecha</th><th>Monto</th><th>Medio</th><th>Verificación</th><th>Nota del sistema</th><th>Comprobante</th></tr></thead><tbody>
       ${cobros.map((c) => `<tr><td>${fechaCorta(c.fecha)}</td><td>${usd(c.monto)}${c.es_sena ? ' (seña)' : ''}</td><td>${esc(c.medio)}</td>
         <td>${insignia(c.verificacion.replace('_', ' '), c.verificacion === 'aprobado' ? 'ok' : c.verificacion === 'rechazado' ? 'mal' : 'aviso')}${c.motivo_verificacion ? ` <small>${esc(c.motivo_verificacion)}</small>` : ''}</td>
-        <td>${esc(c.alerta || '')}</td></tr>`).join('')}</tbody></table>` : '<p>Todavía no hay cobros.</p>'}</section>
+        <td>${esc(c.alerta || '')}</td>
+        <td>${c.comprobante_path ? `<button type="button" class="chico ver-comprobante" data-ruta="${esc(c.comprobante_path)}">Ver comprobante</button>` : '—'}</td></tr>`).join('')}</tbody></table>` : '<p>Todavía no hay cobros.</p>'}</section>
     ${nov.length ? `<section class="tarjeta"><h2>Novedades</h2><ul>${nov.map((n) => `<li>${fechaCorta(n.creada_en)} · ${esc(TIPOS[n.tipo])}${n.fecha_propuesta ? ' → ' + fechaCorta(n.fecha_propuesta) : ''} (${esc(n.estado)}) ${esc(n.nota || '')}</li>`).join('')}</ul></section>` : ''}
     <p><a href="#/mis-ventas">← Volver a la lista</a></p>`;
+  // Los comprobantes los ve todo el equipo (plan 007, R6). El enlace dura 5 minutos: se pide al hacer clic.
+  $$('.ver-comprobante').forEach((b) => b.addEventListener('click', async () => {
+    try { window.open(await urlComprobante(b.dataset.ruta), '_blank', 'noopener'); } catch (e) { errorVisible(e); }
+  }));
 }

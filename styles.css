@@ -16,7 +16,7 @@ h1 { font-size:22px; margin:0 0 14px; } h2 { font-size:17px; margin:0 0 10px; }
 label { display:block; font-size:13px; color:var(--gris); }
 label.check { color:inherit; margin-bottom:8px; }
 input, select, textarea { display:block; width:100%; margin-top:4px; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font:inherit; }
-input[type=checkbox] { display:inline; width:auto; margin:0 6px 0 0; }
+input[type=checkbox], input[type=radio] { display:inline; width:auto; margin:0 6px 0 0; }
 button, .boton { display:inline-block; padding:8px 14px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; font:inherit; cursor:pointer; text-decoration:none; color:inherit; }
 button.principal, .boton.principal { background:var(--azul); border-color:var(--azul); color:#fff; }
 button.peligro { color:var(--mal); border-color:var(--mal); }

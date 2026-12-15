@@ -1,31 +1,32 @@
-// Arranque: sesión, menú y router por hash (#/nueva-venta, #/cobro?venta=3, …).
+// Arranque: sesión, menú y router por hash (#/cargar, #/cargar?venta=3, #/venta?id=3, …).
 import { iniciarSesion, entrarConGoogle, salir, estado, esAdmin } from './api.js';
 import { $, aviso, errorVisible, cerrarAviso } from './ui.js';
 import { esc } from './util.js';
-import { nuevaVenta } from './pantallas/nueva-venta.js';
-import { nuevoCobro } from './pantallas/cobro.js';
+import { cargar } from './pantallas/cargar.js';
 import { misVentas, detalleVenta } from './pantallas/mis-ventas.js';
 import { cobranza } from './pantallas/cobranza.js';
 import { verificar } from './pantallas/verificar.js';
 
 const RUTAS = {
-  '/nueva-venta': { texto: 'Nueva venta', f: nuevaVenta },
-  '/cobro': { texto: 'Nuevo cobro', f: nuevoCobro },
+  '/cargar': { texto: 'Cargar', f: cargar },
   '/mis-ventas': { texto: 'Ventas', f: misVentas },
   '/cobranza': { texto: 'Cobranza', f: cobranza },
   '/verificar': { texto: 'Verificar', f: verificar, admin: true },
   '/venta': { f: detalleVenta },
+  // Direcciones viejas (antes del plan 007): llevan a "Cargar".
+  '/nueva-venta': { f: cargar },
+  '/cobro': { f: cargar },
 };
 
 function ruta() {
-  const h = window.location.hash.replace(/^#/, '') || '/nueva-venta';
+  const h = window.location.hash.replace(/^#/, '') || '/cargar';
   const [path, q = ''] = h.split('?');
   return { path, params: Object.fromEntries(new URLSearchParams(q)) };
 }
 
 async function pintar() {
   const { path, params } = ruta();
-  const r = RUTAS[path] ?? RUTAS['/nueva-venta'];
+  const r = RUTAS[path] ?? RUTAS['/cargar'];
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('activa', a.getAttribute('href') === '#' + path));
   cerrarAviso();
   const app = $('#app');
@@ -40,6 +41,11 @@ function menu() {
   nav.hidden = false;
   nav.innerHTML = Object.entries(RUTAS).filter(([, r]) => r.texto && (!r.admin || esAdmin()))
     .map(([p, r]) => `<a href="#${p}">${esc(r.texto)}</a>`).join('');
+  // Tocar la pantalla en la que ya estás la empieza de nuevo (si no, el navegador no avisa ningún cambio).
+  nav.addEventListener('click', (e) => {
+    const a = e.target.closest('a');
+    if (a && a.getAttribute('href') === window.location.hash) { e.preventDefault(); pintar(); }
+  });
   $('#quien').innerHTML = `${esc(estado.persona.nombre)} <button type="button" id="salir" class="chico">Salir</button>`;
   $('#salir').addEventListener('click', async () => { await salir(); window.location.hash = ''; window.location.reload(); });
 }
