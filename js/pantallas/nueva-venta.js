@@ -3,9 +3,8 @@
 // Sin lo que pagó hoy no hay venta (lo exige también la base).
 import { sb, datos, estado, esAdmin, miMail, subirComprobante } from '../api.js';
 import { $, $$, aviso, conBoton, debounce, opciones, MEDIOS } from '../ui.js';
-import { esc, usd, aCentavos, fechaCorta, hoyAR, repartirCuotas, sumaCentavos, planCuotas, sugerirPagoHoy, problemasPagoHoy, pideFechaProxima } from '../util.js';
+import { esc, usd, aCentavos, fechaCorta, hoyAR, repartirCuotas, sumaCentavos, planCuotas, sugerirPagoHoy, problemasPagoHoy, pideFechaProxima, pideRecurrencia, cuotasPermitidas, diasDeRecurrencia, RECURRENCIA_POR_DEFECTO } from '../util.js';
 
-const MAX_CUOTAS_FIJAS = 3; // Fundador y Mensual: 1 a 3 cuotas. Precio custom: hasta 12.
 
 /**
  * Dibuja el formulario en `raiz`.
@@ -19,7 +18,7 @@ export async function formularioVenta(raiz, opts) {
     producto: 'cuenta_individual', rango: '', cuentas: [{ nombre: '', rango: '' }], modalidad: 'fundador',
     plazo: estado.plazos[0]?.nombre ?? 'Trimestral', nCuotas: 1, interes: '', fee: '', sim: null,
     precioFinal: '', precioManual: false,
-    esSena: false, pagoHoy: '', pagoManual: false, fechaResto: '', fechaProxima: '',
+    esSena: false, pagoHoy: '', pagoManual: false, fechaResto: '', fechaProxima: '', recurrencia: { ...RECURRENCIA_POR_DEFECTO },
     auto: true, cuotas: [], closer: miMail(), telOtro: null,
   };
   let personas = [];
@@ -35,6 +34,7 @@ export async function formularioVenta(raiz, opts) {
           <label>Nombre completo <input id="cli-nombre" type="text"></label>
           <label>Teléfono (con código de país) <input id="cli-tel" type="tel" placeholder="Ej: 5491155550000"></label>
         </div>
+        <p id="funnelup-estado" class="ayuda" role="status" hidden></p>
         <div id="tel-otro"></div>`
       : `<p><b>${esc(opts.cliente.nombre)}</b> · ${esc(opts.cliente.mail || 'sin mail')} · ${esc(opts.cliente.telefono || 'sin teléfono')}
            <button type="button" class="enlace" id="cli-volver">cambiar de cliente</button></p>`}
@@ -56,6 +56,7 @@ export async function formularioVenta(raiz, opts) {
         <label>Modalidad <select id="modalidad"></select></label>
         <label id="bloque-plazo">Plazo <select id="plazo">${opciones(estado.plazos.map((p) => [p.nombre, `${p.nombre} (${p.meses} meses)`]))}</select></label>
         <label>¿En cuántas cuotas en total? <small>(incluye la de hoy)</small> <select id="n-cuotas"></select></label>
+        <p class="ayuda" id="ayuda-n-cuotas" hidden></p>
         <label id="bloque-interes">Interés por pagar en cuotas (%) <input id="interes" type="number" min="0" max="100" step="0.01" placeholder="0"></label>
         <label id="bloque-fee">Fee de implementación (USD) <input id="fee" type="number" min="0" step="1"></label>
       </div>
@@ -84,8 +85,19 @@ export async function formularioVenta(raiz, opts) {
         <label>¿Qué día paga el resto de la 1ª cuota? <input id="fecha-resto" type="date" min="${hoy}"></label>
       </div>
       <div id="bloque-proxima" class="callout proxima" hidden>
-        <b>📅 La 1ª cuota está paga: falta fijar la próxima</b>
+        <b>📅 La 1ª cuota está paga: falta fijar las que siguen</b>
         <label>¿Qué día vence la próxima cuota? <input id="fecha-proxima" type="date" min="${hoy}"></label>
+      </div>
+      <div id="bloque-recurrencia" class="callout recurrencia" hidden>
+        <b>🔁 ¿Cada cuánto paga las cuotas que siguen?</b>
+        <p class="ayuda">Lo que hayan pactado: no siempre es mensual.</p>
+        <label>Una cuota cada
+          <span class="par">
+            <input id="rec-cada" type="number" min="1" max="365" step="1" value="${RECURRENCIA_POR_DEFECTO.cada}">
+            <select id="rec-unidad">${opciones([['semanas', 'semanas'], ['dias', 'días']], RECURRENCIA_POR_DEFECTO.unidad)}</select>
+          </span>
+        </label>
+        <p class="ayuda" id="ayuda-recurrencia"></p>
       </div>
     </section>
 
@@ -127,6 +139,28 @@ export async function formularioVenta(raiz, opts) {
         Si es así, volvé y buscalo por ese mail. Si no, podés seguir.</p>` : '';
     }, 300);
     $('#cli-tel').addEventListener('input', () => { refrescar(); revisarTel(); });
+    traerDeFunnelUp();
+  }
+
+  /** Plan 010: trae nombre y teléfono de FunnelUp (solo lectura). Completa únicamente lo que está vacío y avisa que hay que chequearlo. */
+  async function traerDeFunnelUp() {
+    const aviso = $('#funnelup-estado');
+    const decir = (texto) => { aviso.textContent = texto; aviso.hidden = !texto; };
+    decir('Buscando a este cliente en FunnelUp…');
+    try {
+      const { data, error } = await sb.functions.invoke('buscar-cliente', { body: { mail: opts.mailNuevo } });
+      if (error || !data || data.error) throw new Error('sin respuesta');
+      if (!data.encontrado) return decir('No lo encontré en FunnelUp con ese mail: cargá el nombre y el teléfono a mano.');
+      const traidos = [];
+      const nombre = $('#cli-nombre'), tel = $('#cli-tel');
+      if (data.nombre && !nombre.value.trim()) { nombre.value = data.nombre; traidos.push('nombre'); }
+      const dig = String(data.telefono || '').replace(/\D/g, '');
+      if (dig.length >= 8 && !tel.value.trim()) { tel.value = dig; traidos.push('teléfono'); }
+      if (traidos.length) { nombre.dispatchEvent(new Event('input')); tel.dispatchEvent(new Event('input')); }
+      decir(traidos.length ? `Traído de FunnelUp (${traidos.join(' y ')}): chequealo antes de seguir.` : 'Lo encontré en FunnelUp, pero no tiene nombre ni teléfono para traer: cargalos a mano.');
+    } catch (e) {
+      decir('No pude consultar FunnelUp ahora: cargá el nombre y el teléfono a mano.');
+    }
   }
 
   // ------------------------------------------------------------------ producto y modalidad
@@ -149,17 +183,21 @@ export async function formularioVenta(raiz, opts) {
   $('#producto').addEventListener('change', (e) => {
     st.producto = e.target.value;
     if (st.producto === 'plan_agencia') st.modalidad = 'fundador';
+    if (!cuotasPermitidasAhora().includes(st.nCuotas)) st.nCuotas = 1;
     reiniciarPrecio();
   });
   $('#rango').addEventListener('change', (e) => { st.rango = e.target.value; cambioPrecio(); });
   $('#modalidad').addEventListener('change', (e) => { st.modalidad = e.target.value; st.nCuotas = 1; reiniciarPrecio(); });
-  $('#plazo').addEventListener('change', (e) => { st.plazo = e.target.value; cambioPrecio(); });
+  $('#plazo').addEventListener('change', (e) => { st.plazo = e.target.value; if (!cuotasPermitidasAhora().includes(st.nCuotas)) st.nCuotas = 1; cambioPrecio(); });
   $('#n-cuotas').addEventListener('change', (e) => { st.nCuotas = Number(e.target.value); cambioPrecio(); });
   $('#interes').addEventListener('input', (e) => { st.interes = e.target.value; cambioPrecio(); });
   $('#fee').addEventListener('input', (e) => { st.fee = e.target.value; cambioPrecio(); });
 
   // ------------------------------------------------------------------ precio
   let secuencia = 0;
+  // Días entre cuotas: con más de 2 cuotas, lo que pactó el closer; con 2, un mes (solo se usa la fecha que eligió).
+  const cada = () => (pideRecurrencia(st.nCuotas) ? diasDeRecurrencia(st.recurrencia) : 30);
+  const cuotasPermitidasAhora = () => cuotasPermitidas({ producto: st.producto, modalidad: st.modalidad });
   const interesVigente = () => (st.modalidad === 'fundador' && st.nCuotas > 1 && st.interes !== '' ? Number(st.interes) : null);
   const plazoVenta = () => (st.modalidad === 'mensual' ? 'Mensual' : (st.modalidad === 'custom' ? null : st.plazo));
   const simular = debounce(async () => {
@@ -214,6 +252,8 @@ export async function formularioVenta(raiz, opts) {
   $('#pago-monto').addEventListener('input', (e) => { st.pagoHoy = e.target.value; st.pagoManual = e.target.value !== ''; rehacerCuotas(false); });
   $('#fecha-resto').addEventListener('input', (e) => { st.fechaResto = e.target.value; rehacerCuotas(); });
   $('#fecha-proxima').addEventListener('input', (e) => { st.fechaProxima = e.target.value; rehacerCuotas(false); });
+  $('#rec-cada').addEventListener('input', (e) => { st.recurrencia = { ...st.recurrencia, cada: e.target.value }; rehacerCuotas(false); });
+  $('#rec-unidad').addEventListener('change', (e) => { st.recurrencia = { ...st.recurrencia, unidad: e.target.value }; rehacerCuotas(false); });
   ['pago-medio', 'pago-archivo'].forEach((id) => $('#' + id).addEventListener('input', refrescar));
 
   // ------------------------------------------------------------------ plan de cuotas
@@ -223,7 +263,7 @@ export async function formularioVenta(raiz, opts) {
       st.pagoHoy = aCentavos(st.precioFinal) > 0 ? String(sugerirPagoHoy(st.precioFinal, st.nCuotas)) : '';
       $('#pago-monto').value = st.pagoHoy;
     }
-    if (st.auto) st.cuotas = planCuotas({ precio: st.precioFinal, n: st.nCuotas, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy });
+    if (st.auto) st.cuotas = planCuotas({ precio: st.precioFinal, n: st.nCuotas, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy, cada: cada() });
     else ajustarManual();
     dibujarCuotas();
     refrescar();
@@ -231,7 +271,7 @@ export async function formularioVenta(raiz, opts) {
 
   /** A mano: tantas filas como cuotas; sin seña, la 1ª es lo de hoy. */
   function ajustarManual() {
-    const base = repartirCuotas(st.precioFinal, st.nCuotas, st.esSena && st.fechaResto ? st.fechaResto : hoy);
+    const base = repartirCuotas(st.precioFinal, st.nCuotas, st.esSena && st.fechaResto ? st.fechaResto : hoy, cada());
     while (st.cuotas.length < st.nCuotas) st.cuotas.push({ ...(base[st.cuotas.length] ?? { monto: '', vencimiento: '' }) });
     st.cuotas.length = st.nCuotas;
     if (!st.esSena && st.cuotas[0]) st.cuotas[0] = { monto: st.pagoHoy, vencimiento: hoy };
@@ -265,12 +305,12 @@ export async function formularioVenta(raiz, opts) {
     if (st.producto === 'plan_agencia' && st.cuentas.some((c) => !c.nombre.trim() || !c.rango)) f[2].push('Cada cuenta de la agencia necesita nombre y facturación.');
     if (st.modalidad === 'mensual' && !(Number(st.fee) > 0)) f[2].push('Falta el fee de implementación.');
     if (aCentavos(st.precioFinal) <= 0) f[3].push('Falta el precio final.');
-    const pago = problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy, cuotas: [] });
+    const pago = problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, recurrencia: st.recurrencia, hoy, cuotas: [] });
     f[4].push(...pago);
     if (!$('#pago-archivo').files.length) f[4].push('Falta el comprobante de lo que pagó hoy.');
     if (!pago.length) {
       if (!st.cuotas.length) f[5].push(st.nCuotas > 1 && !st.esSena ? 'Si quedan más cuotas, lo que pagó hoy tiene que ser menos que el precio.' : 'Falta armar las cuotas.');
-      else f[5].push(...problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy, cuotas: st.cuotas }));
+      else f[5].push(...problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, recurrencia: st.recurrencia, hoy, cuotas: st.cuotas }));
     }
     return f;
   }
@@ -294,13 +334,18 @@ export async function formularioVenta(raiz, opts) {
     $('#bloque-plazo').hidden = st.modalidad === 'custom';
     $('#bloque-interes').hidden = !(st.modalidad === 'fundador' && st.nCuotas > 1);
     $('#bloque-fee').hidden = st.modalidad !== 'mensual';
-    const max = st.modalidad === 'custom' ? 12 : MAX_CUOTAS_FIJAS;
+    // cuántas cuotas se pueden elegir (plan 010: Plan Agencia también en 6, 9 o 12 mensuales si el plazo coincide)
+    const permitidas = cuotasPermitidasAhora();
     const selN = $('#n-cuotas');
-    if (st.nCuotas > max) st.nCuotas = max;
-    if (selN.dataset.max !== String(max)) {
-      selN.innerHTML = opciones(Array.from({ length: max }, (_, i) => [i + 1, i === 0 ? '1 (pago único)' : `${i + 1} cuotas`]), st.nCuotas);
-      selN.dataset.max = String(max);
+    if (!permitidas.includes(st.nCuotas)) st.nCuotas = 1;
+    if (selN.dataset.opciones !== permitidas.join(',')) {
+      selN.innerHTML = opciones(permitidas.map((k) => [k, k === 1 ? '1 (pago único)' : `${k} cuotas`]), st.nCuotas);
+      selN.dataset.opciones = permitidas.join(',');
     }
+    const agencia = st.producto === 'plan_agencia';
+    $('#ayuda-n-cuotas').hidden = !agencia;
+    $('#ayuda-n-cuotas').textContent = agencia
+      ? 'Una agencia puede pagar en hasta 12 cuotas: se compromete al plazo y paga de a poco. Abajo elegís cada cuánto.' : '';
     // precio
     const e = st.sim?.precio_esperado;
     const final = aCentavos(st.precioFinal);
@@ -308,18 +353,23 @@ export async function formularioVenta(raiz, opts) {
       : (final > 0 && final !== aCentavos(e) ? `Ojo: el precio final no coincide con el esperado (${usd(e)}). La venta va a quedar "a verificar".` : 'Coincide con el precio esperado.');
     // lo de hoy
     $('#bloque-resto').hidden = !st.esSena;
-    const c1 = aCentavos(repartirCuotas(st.precioFinal, st.nCuotas, hoy)[0]?.monto ?? 0);
+    const c1 = aCentavos(repartirCuotas(st.precioFinal, st.nCuotas, hoy, cada())[0]?.monto ?? 0);
     const falta = c1 - aCentavos(st.pagoHoy);
     $('#resto-detalle').textContent = c1 > 0 && aCentavos(st.pagoHoy) > 0 && falta > 0
       ? `La 1ª cuota es de ${usd(c1 / 100)}: pagó ${usd(aCentavos(st.pagoHoy) / 100)} y falta cobrar ${usd(falta / 100)}. Ese resto vence el día que elijas abajo.`
       : 'Cargá abajo cuánto pagó hoy (menos que la 1ª cuota) y el día en que paga el resto.';
     $('#bloque-proxima').hidden = st.esSena || !pideFechaProxima(st.nCuotas);
+    $('#bloque-recurrencia').hidden = !pideRecurrencia(st.nCuotas);
+    const dias = diasDeRecurrencia(st.recurrencia);
+    $('#ayuda-recurrencia').textContent = dias
+      ? `Queda una cuota cada ${dias} ${dias === 1 ? 'día' : 'días'}. Después podés corregir cualquier fecha a mano.`
+      : 'Poné cada cuántos días o semanas paga (entre 1 día y 1 año).';
     $('#ayuda-pago').textContent = st.esSena
       ? 'La seña es menor que la 1ª cuota. La 1ª cuota vence el día que paga el resto, y la seña comisiona cuando esa cuota queda completa.'
       : (st.nCuotas === 1 ? 'Pago único: lo de hoy es el precio entero.' : `Lo de hoy es la cuota 1 completa. El resto (${usd(Math.max(final - aCentavos(st.pagoHoy), 0) / 100)}) se reparte en las otras ${st.nCuotas - 1} cuota(s).`);
     // cuotas
     $('#ayuda-cuotas').textContent = st.auto
-      ? (st.esSena ? 'Partes iguales cada 30 días desde que paga el resto de la 1ª cuota.' : 'La 1ª es lo de hoy; lo que falta va en partes iguales, una cada 30 días.')
+      ? (st.esSena ? `Partes iguales cada ${cada()} días desde que paga el resto de la 1ª cuota.` : `La 1ª es lo de hoy; lo que falta va en partes iguales, una cada ${cada()} días.`)
       : 'Cargá cada cuota con su monto y su fecha. La suma tiene que dar el precio final.';
     const suma = sumaCentavos(st.cuotas);
     $('#suma-cuotas').textContent = st.cuotas.length ? `Suma de las cuotas: ${usd(suma / 100)} · Precio final: ${usd(final / 100)}` : '';

@@ -4,6 +4,7 @@ import { puedeCobrar } from './cobro.js';
 import { seccionCorreccion } from './correccion.js';
 import { $, $$, aviso, errorVisible, insignia, ESTADOS } from '../ui.js';
 import { esc, usd, fechaCorta } from '../util.js';
+import { cuadroPago } from '../cuadro_pago.js';
 
 export async function misVentas(raiz) {
   raiz.innerHTML = `<h1>${esAdmin() ? 'Ventas' : 'Mis ventas'}</h1>
@@ -38,14 +39,18 @@ export function urlFunnelUp(vinculo) {
 export async function detalleVenta(raiz, params) {
   const id = Number(params.id);
   raiz.innerHTML = '<div id="detalle">Cargando…</div>';
-  const [[v], cuotas, cobros, novedades, [vinculo]] = await Promise.all([
+  const [[v], cuotas, cobros, novedades, [vinculo], [fila], cuentas] = await Promise.all([
     datos(sb.from('saldo_ventas').select('*').eq('venta_id', id)),
     datos(sb.from('cuotas_estado').select('*').eq('venta_id', id).order('numero')),
     datos(sb.from('cobros').select('id, monto, fecha, medio, es_sena, verificacion, alerta, motivo_verificacion, cargado_por, comprobante_path').eq('venta_id', id).order('fecha')),
     datos(sb.from('novedades_cuota').select('tipo, nota, fecha_propuesta, estado, creada_en, cuota_id').order('creada_en', { ascending: false })),
     datos(sb.from('funnelup_vinculo').select('contacto_id, oportunidad_id').eq('venta_id', id)),
+    datos(sb.from('ventas').select('producto, modalidad, plazo, meses, rango_facturacion, nivel_agencia, descuento_pct, precio_esperado, interes_pct, fee_implementacion, precio_final, cantidad_cuotas, vendida_en').eq('id', id)),
+    datos(sb.from('venta_cuentas').select('nombre_cuenta, rango_facturacion, tarifa_mes').eq('venta_id', id).order('id')),
   ]);
   if (!v) { $('#detalle').innerHTML = '<p>No encontré esa venta.</p>'; return; }
+  const tarifaMes = fila ? await tarifaDeLaVenta(fila) : null;
+  const cuadro = fila ? cuadroPago({ venta: fila, cuentas, tarifaMes, cobros, cuotas, formato: { usd, fecha: fechaCorta } }) : null;
   const idsCuotas = new Set(cuotas.map((c) => c.cuota_id));
   const nov = novedades.filter((n) => idsCuotas.has(n.cuota_id));
   const [txt, cls] = ESTADOS[v.estado] ?? [v.estado, ''];
@@ -56,6 +61,7 @@ export async function detalleVenta(raiz, params) {
       <p>Precio final <b>${usd(v.precio_final)}</b> · cobrado <b>${usd(v.cobrado)}</b> · falta <b>${usd(v.pendiente)}</b>${v.reembolsado > 0 ? ` · reembolsado ${usd(v.reembolsado)}` : ''}</p>
       ${urlFunnelUp(vinculo) ? `<p><a class="boton secundario" id="ver-oportunidad" href="${esc(urlFunnelUp(vinculo))}" target="_blank" rel="noopener">${vinculo.oportunidad_id ? 'Ver oportunidad en FunnelUp' : 'Ver contacto en FunnelUp'}</a></p>` : ''}
       ${Number(v.pendiente) > 0 && puedeCobrar(v) ? `<p><a class="boton principal" href="#/cargar?venta=${v.venta_id}">Cargar un cobro</a></p>` : ''}</section>
+    ${cuadro ? htmlCuadroPago(cuadro) : ''}
     <section class="tarjeta"><h2>Cuotas</h2><table class="tabla"><thead><tr><th>Cuota</th><th>Monto</th><th>Vence</th><th>Cobrado</th><th>Estado</th></tr></thead><tbody>
       ${cuotas.map((c) => `<tr><td>${c.numero}/${c.total_cuotas}</td><td>${usd(c.monto)}</td><td>${fechaCorta(c.vencimiento)}${c.fecha_movida ? ' <small>(fecha cambiada)</small>' : ''}</td><td>${usd(c.cobrado)}</td>
         <td>${c.pagada ? insignia('pagada', 'ok') : insignia('falta ' + usd(c.pendiente), '')}</td></tr>`).join('')}</tbody></table></section>
@@ -72,4 +78,28 @@ export async function detalleVenta(raiz, params) {
   $$('.ver-comprobante').forEach((b) => b.addEventListener('click', async () => {
     try { window.open(await urlComprobante(b.dataset.ruta), '_blank', 'noopener'); } catch (e) { errorVisible(e); }
   }));
+}
+
+/** Tarifa por mes del tramo de una cuenta individual, la vigente el día de la venta (null si es custom o no hay). */
+async function tarifaDeLaVenta(fila) {
+  if (fila.producto !== 'cuenta_individual' || !fila.rango_facturacion || !['fundador', 'mensual'].includes(fila.modalidad)) return null;
+  const dia = new Date(new Date(fila.vendida_en).getTime() - 3 * 3600e3).toISOString().slice(0, 10);   // fecha en Argentina
+  const filas = await datos(sb.from('tarifas').select('fundador_mes, mensual_mes, vigente_desde').eq('rango_facturacion', fila.rango_facturacion).lte('vigente_desde', dia).order('vigente_desde', { ascending: false }).limit(1));
+  const t = filas[0]?.[fila.modalidad === 'fundador' ? 'fundador_mes' : 'mensual_mes'];
+  return t == null ? null : Number(t);
+}
+
+/** El cuadro con los detalles del pago (plan 010): plan, tier, cómo se armó el precio y lo de hoy. Las cuotas ya están en su tarjeta, justo debajo. */
+export function htmlCuadroPago(c) {
+  const fila = ([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`;
+  return `<section class="tarjeta" id="cuadro-pago"><h2>Detalle del pago</h2>
+    <table class="tabla"><tbody>
+      <tr><th>Plan</th><td>${esc(c.plan)}</td></tr>
+      <tr><th>Tier</th><td>${esc(c.tier)}${c.cuentas.length ? `<br><small>${c.cuentas.map(esc).join('<br>')}</small>` : ''}</td></tr>
+    </tbody></table>
+    <h3>Cómo se armó el precio</h3>
+    <table class="tabla"><tbody>${c.precio.map(fila).join('')}</tbody></table>
+    ${c.diferencia ? `<p class="aviso-inline">${esc(c.diferencia)}</p>` : ''}
+    ${c.hoy.length ? `<h3>Lo que pagó el día de la carga</h3><table class="tabla"><tbody>${c.hoy.map(fila).join('')}</tbody></table>` : ''}
+</section>`;
 }

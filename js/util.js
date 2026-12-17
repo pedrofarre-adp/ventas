@@ -45,19 +45,44 @@ export function repartirCuotas(total, n, desde, cada = 30) {
  * - Con seña: el precio entero se reparte en n cuotas desde la fecha en que paga el resto de la 1ª cuota.
  * Devuelve [] si todavía no se puede calcular (falta el precio, la fecha del resto, o lo de hoy no cierra).
  */
-/** En ventas de 2 o 3 cuotas, la fecha de la próxima cuota la elige el closer (no se calcula sola). */
-export const pideFechaProxima = (n) => n === 2 || n === 3;
 
-export function planCuotas({ precio, n, pagoHoy, esSena, fechaResto, fechaProxima = '', hoy }) {
+/**
+ * Plan 010: cuántas cuotas se pueden elegir. Plan Agencia y precio custom: de 1 a 12 (las agencias suelen
+ * comprometerse a un plazo y pagar mes a mes). Cuenta individual Fundador o Mensual: de 1 a 3. La base exige lo mismo.
+ */
+export function cuotasPermitidas({ producto, modalidad }) {
+  if (modalidad === 'custom' || producto === 'plan_agencia') return Array.from({ length: 12 }, (_, i) => i + 1);
+  return [1, 2, 3];
+}
+
+/** Desde 2 cuotas, la fecha de la próxima cuota la elige el closer (no se calcula sola). */
+export const pideFechaProxima = (n) => n >= 2;
+
+/** Con más de 2 cuotas se pregunta cada cuánto se pactó el pago, porque no siempre es mensual (plan 010). */
+export const pideRecurrencia = (n) => n > 2;
+
+/** Lo que se propone por defecto: una cuota cada 4 semanas. */
+export const RECURRENCIA_POR_DEFECTO = { cada: 4, unidad: 'semanas' };
+
+/** Días entre cuotas según lo pactado: {cada: 4, unidad: 'semanas'} → 28; {cada: 30, unidad: 'dias'} → 30. 0 si no es válido. */
+export function diasDeRecurrencia({ cada, unidad } = {}) {
+  const n = Number(cada);
+  if (!Number.isFinite(n) || n < 1 || n > 365) return 0;
+  const dias = Math.round(n * (unidad === 'semanas' ? 7 : 1));
+  return dias >= 1 && dias <= 365 ? dias : 0;
+}
+
+export function planCuotas({ precio, n, pagoHoy, esSena, fechaResto, fechaProxima = '', hoy, cada = 30 }) {
   const total = aCentavos(precio);
   const hoyC = aCentavos(pagoHoy);
   if (!(n >= 1) || total <= 0) return [];
-  if (esSena) return fechaResto ? repartirCuotas(precio, n, fechaResto) : [];
+  if (esSena) return fechaResto ? repartirCuotas(precio, n, fechaResto, cada) : [];
   if (n === 1) return [{ monto: deCentavos(total), vencimiento: hoy }];
   if (hoyC <= 0 || hoyC >= total) return [];
-  if (pideFechaProxima(n) && !fechaProxima) return []; // en 2 o 3 cuotas el closer elige la fecha de la próxima (plan 008)
-  const desde = pideFechaProxima(n) ? fechaProxima : sumarDias(hoy, 30);
-  return [{ monto: deCentavos(hoyC), vencimiento: hoy }, ...repartirCuotas(deCentavos(total - hoyC), n - 1, desde)];
+  if (!fechaProxima) return [];            // desde 2 cuotas, la fecha de la próxima la elige el closer (plan 008)
+  if (!(cada >= 1)) return [];             // con más de 2 cuotas, cada cuánto se repite lo elige el closer (plan 010)
+  const desde = fechaProxima;
+  return [{ monto: deCentavos(hoyC), vencimiento: hoy }, ...repartirCuotas(deCentavos(total - hoyC), n - 1, desde, cada)];
 }
 
 /** Lo que se le sugiere al closer como "pagó hoy" sin seña: la 1ª de n partes iguales (822 en 2 → 411). */
@@ -69,7 +94,7 @@ export function sugerirPagoHoy(precio, n) {
  * Qué falta o no cierra en lo que pagó hoy y el plan de cuotas (las mismas reglas que exige la base).
  * Devuelve una lista de textos para el closer; vacía si está todo bien.
  */
-export function problemasPagoHoy({ precio, pagoHoy, esSena, fechaResto, fechaProxima = '', nCuotas = 1, hoy, cuotas }) {
+export function problemasPagoHoy({ precio, pagoHoy, esSena, fechaResto, fechaProxima = '', nCuotas = 1, hoy, cuotas, recurrencia = RECURRENCIA_POR_DEFECTO }) {
   const p = [];
   const total = aCentavos(precio);
   const hoyC = aCentavos(pagoHoy);
@@ -79,6 +104,9 @@ export function problemasPagoHoy({ precio, pagoHoy, esSena, fechaResto, fechaPro
   if (!esSena && pideFechaProxima(nCuotas) && hoyC > 0 && hoyC < total) {
     if (!fechaProxima) p.push('Falta la fecha de la próxima cuota.');
     else if (fechaProxima <= hoy) p.push('La fecha de la próxima cuota tiene que ser después de hoy.');
+  }
+  if (pideRecurrencia(nCuotas) && !diasDeRecurrencia(recurrencia)) {
+    p.push('Falta cada cuánto paga las cuotas (entre 1 día y 1 año).');
   }
   if (!cuotas.length) return p;
   if (cuotas.some((c) => aCentavos(c.monto) <= 0 || !c.vencimiento)) { p.push('Todas las cuotas necesitan monto y fecha.'); return p; }
