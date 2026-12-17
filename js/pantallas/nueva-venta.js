@@ -74,12 +74,19 @@ export async function formularioVenta(raiz, opts) {
       <label class="check"><input type="radio" name="es-sena" id="sena-si" value="si"> Sí: es una seña (una parte de la 1ª cuota, que congela el precio)</label>
       <div class="grilla">
         <label>¿Cuánto pagó hoy? (USD) <input id="pago-monto" type="number" min="0" step="0.01"></label>
-        <label id="bloque-resto" hidden>¿Qué día paga el resto de la 1ª cuota? <input id="fecha-resto" type="date" min="${hoy}"></label>
-        <label id="bloque-proxima" hidden>¿Qué día vence la próxima cuota? <input id="fecha-proxima" type="date" min="${hoy}"></label>
         <label>Medio de pago <select id="pago-medio">${opciones(MEDIOS.map((m) => [m, m]))}</select></label>
         <label>Comprobante (imagen o PDF) <input id="pago-archivo" type="file" accept="image/*,application/pdf"></label>
       </div>
       <p class="ayuda" id="ayuda-pago"></p>
+      <div id="bloque-resto" class="callout sena" hidden>
+        <b>🟡 Es una seña: la 1ª cuota todavía no está completa</b>
+        <p id="resto-detalle" class="ayuda"></p>
+        <label>¿Qué día paga el resto de la 1ª cuota? <input id="fecha-resto" type="date" min="${hoy}"></label>
+      </div>
+      <div id="bloque-proxima" class="callout proxima" hidden>
+        <b>📅 La 1ª cuota está paga: falta fijar la próxima</b>
+        <label>¿Qué día vence la próxima cuota? <input id="fecha-proxima" type="date" min="${hoy}"></label>
+      </div>
     </section>
 
     <section class="tarjeta" data-paso="5" hidden><h2>5. Plan de cuotas</h2>
@@ -276,7 +283,15 @@ export async function formularioVenta(raiz, opts) {
     const mods = individual ? [['fundador', 'Fundador (por meses)'], ['mensual', 'Mensual (un solo mes)'], ['custom', 'Precio custom (+1.6M u otro)']] : [['fundador', 'Fundador (por meses)']];
     const selMod = $('#modalidad');
     if (selMod.dataset.prod !== st.producto) { selMod.innerHTML = opciones(mods, st.modalidad); selMod.dataset.prod = st.producto; }
-    $('#bloque-plazo').hidden = st.modalidad !== 'fundador';
+    // Plazo: con Fundador se elige; con Mensual figura fijo en "Mensual (1 mes)"; con precio custom no corresponde
+    const selPl = $('#plazo');
+    const modoPlazo = st.modalidad === 'mensual' ? 'mensual' : 'fundador';
+    if (selPl.dataset.modo !== modoPlazo) {
+      selPl.innerHTML = modoPlazo === 'mensual' ? opciones([['Mensual', 'Mensual (1 mes)']], 'Mensual') : opciones(estado.plazos.map((p) => [p.nombre, `${p.nombre} (${p.meses} meses)`]), st.plazo);
+      selPl.disabled = modoPlazo === 'mensual';
+      selPl.dataset.modo = modoPlazo;
+    }
+    $('#bloque-plazo').hidden = st.modalidad === 'custom';
     $('#bloque-interes').hidden = !(st.modalidad === 'fundador' && st.nCuotas > 1);
     $('#bloque-fee').hidden = st.modalidad !== 'mensual';
     const max = st.modalidad === 'custom' ? 12 : MAX_CUOTAS_FIJAS;
@@ -293,6 +308,11 @@ export async function formularioVenta(raiz, opts) {
       : (final > 0 && final !== aCentavos(e) ? `Ojo: el precio final no coincide con el esperado (${usd(e)}). La venta va a quedar "a verificar".` : 'Coincide con el precio esperado.');
     // lo de hoy
     $('#bloque-resto').hidden = !st.esSena;
+    const c1 = aCentavos(repartirCuotas(st.precioFinal, st.nCuotas, hoy)[0]?.monto ?? 0);
+    const falta = c1 - aCentavos(st.pagoHoy);
+    $('#resto-detalle').textContent = c1 > 0 && aCentavos(st.pagoHoy) > 0 && falta > 0
+      ? `La 1ª cuota es de ${usd(c1 / 100)}: pagó ${usd(aCentavos(st.pagoHoy) / 100)} y falta cobrar ${usd(falta / 100)}. Ese resto vence el día que elijas abajo.`
+      : 'Cargá abajo cuánto pagó hoy (menos que la 1ª cuota) y el día en que paga el resto.';
     $('#bloque-proxima').hidden = st.esSena || !pideFechaProxima(st.nCuotas);
     $('#ayuda-pago').textContent = st.esSena
       ? 'La seña es menor que la 1ª cuota. La 1ª cuota vence el día que paga el resto, y la seña comisiona cuando esa cuota queda completa.'
