@@ -3,7 +3,7 @@
 // Sin lo que pagó hoy no hay venta (lo exige también la base).
 import { sb, datos, estado, esAdmin, miMail, subirComprobante } from '../api.js';
 import { $, $$, aviso, conBoton, debounce, opciones, MEDIOS } from '../ui.js';
-import { esc, usd, aCentavos, fechaCorta, hoyAR, repartirCuotas, sumaCentavos, planCuotas, sugerirPagoHoy, problemasPagoHoy } from '../util.js';
+import { esc, usd, aCentavos, fechaCorta, hoyAR, repartirCuotas, sumaCentavos, planCuotas, sugerirPagoHoy, problemasPagoHoy, pideFechaProxima } from '../util.js';
 
 const MAX_CUOTAS_FIJAS = 3; // Fundador y Mensual: 1 a 3 cuotas. Precio custom: hasta 12.
 
@@ -19,7 +19,7 @@ export async function formularioVenta(raiz, opts) {
     producto: 'cuenta_individual', rango: '', cuentas: [{ nombre: '', rango: '' }], modalidad: 'fundador',
     plazo: estado.plazos[0]?.nombre ?? 'Trimestral', nCuotas: 1, interes: '', fee: '', sim: null,
     precioFinal: '', precioManual: false,
-    esSena: false, pagoHoy: '', pagoManual: false, fechaResto: '',
+    esSena: false, pagoHoy: '', pagoManual: false, fechaResto: '', fechaProxima: '',
     auto: true, cuotas: [], closer: miMail(), telOtro: null,
   };
   let personas = [];
@@ -75,6 +75,7 @@ export async function formularioVenta(raiz, opts) {
       <div class="grilla">
         <label>¿Cuánto pagó hoy? (USD) <input id="pago-monto" type="number" min="0" step="0.01"></label>
         <label id="bloque-resto" hidden>¿Qué día paga el resto de la 1ª cuota? <input id="fecha-resto" type="date" min="${hoy}"></label>
+        <label id="bloque-proxima" hidden>¿Qué día vence la próxima cuota? <input id="fecha-proxima" type="date" min="${hoy}"></label>
         <label>Medio de pago <select id="pago-medio">${opciones(MEDIOS.map((m) => [m, m]))}</select></label>
         <label>Comprobante (imagen o PDF) <input id="pago-archivo" type="file" accept="image/*,application/pdf"></label>
       </div>
@@ -205,6 +206,7 @@ export async function formularioVenta(raiz, opts) {
   }));
   $('#pago-monto').addEventListener('input', (e) => { st.pagoHoy = e.target.value; st.pagoManual = e.target.value !== ''; rehacerCuotas(false); });
   $('#fecha-resto').addEventListener('input', (e) => { st.fechaResto = e.target.value; rehacerCuotas(); });
+  $('#fecha-proxima').addEventListener('input', (e) => { st.fechaProxima = e.target.value; rehacerCuotas(false); });
   ['pago-medio', 'pago-archivo'].forEach((id) => $('#' + id).addEventListener('input', refrescar));
 
   // ------------------------------------------------------------------ plan de cuotas
@@ -214,7 +216,7 @@ export async function formularioVenta(raiz, opts) {
       st.pagoHoy = aCentavos(st.precioFinal) > 0 ? String(sugerirPagoHoy(st.precioFinal, st.nCuotas)) : '';
       $('#pago-monto').value = st.pagoHoy;
     }
-    if (st.auto) st.cuotas = planCuotas({ precio: st.precioFinal, n: st.nCuotas, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, hoy });
+    if (st.auto) st.cuotas = planCuotas({ precio: st.precioFinal, n: st.nCuotas, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy });
     else ajustarManual();
     dibujarCuotas();
     refrescar();
@@ -226,6 +228,7 @@ export async function formularioVenta(raiz, opts) {
     while (st.cuotas.length < st.nCuotas) st.cuotas.push({ ...(base[st.cuotas.length] ?? { monto: '', vencimiento: '' }) });
     st.cuotas.length = st.nCuotas;
     if (!st.esSena && st.cuotas[0]) st.cuotas[0] = { monto: st.pagoHoy, vencimiento: hoy };
+    if (!st.esSena && pideFechaProxima(st.nCuotas) && st.fechaProxima && st.cuotas[1]) st.cuotas[1].vencimiento = st.fechaProxima;
   }
 
   $('#auto').addEventListener('change', (e) => { st.auto = e.target.checked; rehacerCuotas(false); });
@@ -255,12 +258,12 @@ export async function formularioVenta(raiz, opts) {
     if (st.producto === 'plan_agencia' && st.cuentas.some((c) => !c.nombre.trim() || !c.rango)) f[2].push('Cada cuenta de la agencia necesita nombre y facturación.');
     if (st.modalidad === 'mensual' && !(Number(st.fee) > 0)) f[2].push('Falta el fee de implementación.');
     if (aCentavos(st.precioFinal) <= 0) f[3].push('Falta el precio final.');
-    const pago = problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, hoy, cuotas: [] });
+    const pago = problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy, cuotas: [] });
     f[4].push(...pago);
     if (!$('#pago-archivo').files.length) f[4].push('Falta el comprobante de lo que pagó hoy.');
     if (!pago.length) {
       if (!st.cuotas.length) f[5].push(st.nCuotas > 1 && !st.esSena ? 'Si quedan más cuotas, lo que pagó hoy tiene que ser menos que el precio.' : 'Falta armar las cuotas.');
-      else f[5].push(...problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, hoy, cuotas: st.cuotas }));
+      else f[5].push(...problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, hoy, cuotas: st.cuotas }));
     }
     return f;
   }
@@ -290,6 +293,7 @@ export async function formularioVenta(raiz, opts) {
       : (final > 0 && final !== aCentavos(e) ? `Ojo: el precio final no coincide con el esperado (${usd(e)}). La venta va a quedar "a verificar".` : 'Coincide con el precio esperado.');
     // lo de hoy
     $('#bloque-resto').hidden = !st.esSena;
+    $('#bloque-proxima').hidden = st.esSena || !pideFechaProxima(st.nCuotas);
     $('#ayuda-pago').textContent = st.esSena
       ? 'La seña es menor que la 1ª cuota. La 1ª cuota vence el día que paga el resto, y la seña comisiona cuando esa cuota queda completa.'
       : (st.nCuotas === 1 ? 'Pago único: lo de hoy es el precio entero.' : `Lo de hoy es la cuota 1 completa. El resto (${usd(Math.max(final - aCentavos(st.pagoHoy), 0) / 100)}) se reparte en las otras ${st.nCuotas - 1} cuota(s).`);

@@ -45,14 +45,19 @@ export function repartirCuotas(total, n, desde, cada = 30) {
  * - Con seña: el precio entero se reparte en n cuotas desde la fecha en que paga el resto de la 1ª cuota.
  * Devuelve [] si todavía no se puede calcular (falta el precio, la fecha del resto, o lo de hoy no cierra).
  */
-export function planCuotas({ precio, n, pagoHoy, esSena, fechaResto, hoy }) {
+/** En ventas de 2 o 3 cuotas, la fecha de la próxima cuota la elige el closer (no se calcula sola). */
+export const pideFechaProxima = (n) => n === 2 || n === 3;
+
+export function planCuotas({ precio, n, pagoHoy, esSena, fechaResto, fechaProxima = '', hoy }) {
   const total = aCentavos(precio);
   const hoyC = aCentavos(pagoHoy);
   if (!(n >= 1) || total <= 0) return [];
   if (esSena) return fechaResto ? repartirCuotas(precio, n, fechaResto) : [];
   if (n === 1) return [{ monto: deCentavos(total), vencimiento: hoy }];
   if (hoyC <= 0 || hoyC >= total) return [];
-  return [{ monto: deCentavos(hoyC), vencimiento: hoy }, ...repartirCuotas(deCentavos(total - hoyC), n - 1, sumarDias(hoy, 30))];
+  if (pideFechaProxima(n) && !fechaProxima) return []; // en 2 o 3 cuotas el closer elige la fecha de la próxima (plan 008)
+  const desde = pideFechaProxima(n) ? fechaProxima : sumarDias(hoy, 30);
+  return [{ monto: deCentavos(hoyC), vencimiento: hoy }, ...repartirCuotas(deCentavos(total - hoyC), n - 1, desde)];
 }
 
 /** Lo que se le sugiere al closer como "pagó hoy" sin seña: la 1ª de n partes iguales (822 en 2 → 411). */
@@ -64,13 +69,17 @@ export function sugerirPagoHoy(precio, n) {
  * Qué falta o no cierra en lo que pagó hoy y el plan de cuotas (las mismas reglas que exige la base).
  * Devuelve una lista de textos para el closer; vacía si está todo bien.
  */
-export function problemasPagoHoy({ precio, pagoHoy, esSena, fechaResto, hoy, cuotas }) {
+export function problemasPagoHoy({ precio, pagoHoy, esSena, fechaResto, fechaProxima = '', nCuotas = 1, hoy, cuotas }) {
   const p = [];
   const total = aCentavos(precio);
   const hoyC = aCentavos(pagoHoy);
   if (hoyC <= 0) p.push('Falta cuánto pagó hoy.');
   if (esSena && !fechaResto) p.push('Falta la fecha en que paga el resto de la 1ª cuota.');
   if (esSena && fechaResto && fechaResto <= hoy) p.push('La fecha del resto de la 1ª cuota tiene que ser después de hoy.');
+  if (!esSena && pideFechaProxima(nCuotas) && hoyC > 0 && hoyC < total) {
+    if (!fechaProxima) p.push('Falta la fecha de la próxima cuota.');
+    else if (fechaProxima <= hoy) p.push('La fecha de la próxima cuota tiene que ser después de hoy.');
+  }
   if (!cuotas.length) return p;
   if (cuotas.some((c) => aCentavos(c.monto) <= 0 || !c.vencimiento)) { p.push('Todas las cuotas necesitan monto y fecha.'); return p; }
   if (total > 0 && sumaCentavos(cuotas) !== total) p.push('Las cuotas no suman el precio final.');
@@ -173,4 +182,31 @@ export function totalesPorMes(filas) {
     x.cuotas += 1; x.cents += aCentavos(f.pendiente); por.set(m, x);
   }
   return [...por.values()].sort((a, b) => a.mes.localeCompare(b.mes)).map((x) => ({ mes: x.mes, cuotas: x.cuotas, total: x.cents / 100 }));
+}
+
+// ---------------------------------------------------------------- Correcciones de datos (plan 009)
+
+/** Horas que le quedan al closer para corregir directo (0 si ya pasó el plazo). */
+export function horasRestantes(creadoEn, ahora = Date.now(), limite = 12) {
+  return Math.max(0, limite - (ahora - new Date(creadoEn).getTime()) / 3600000);
+}
+
+/** "Quedan 3 h 20 min" / "Quedan 45 min". */
+export function textoRestante(h) {
+  const min = Math.round(h * 60);
+  return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min` : `${min} min`;
+}
+
+/** De lo que escribió el closer, deja solo lo que cambió respecto de lo guardado. Números y fechas se comparan como valores. */
+export function cambiosDeCorreccion(actual, nuevo) {
+  const out = {};
+  for (const [k, v] of Object.entries(nuevo)) {
+    const a = actual[k];
+    const n = typeof v === 'string' ? v.trim() : v;
+    if (/(monto|precio_final|interes_pct|fee_implementacion|cantidad_cuotas)$/.test(k)) {
+      if (n === '' || n == null) { if (a != null && a !== '' && (k === 'interes_pct' || k === 'fee_implementacion')) out[k] = ''; continue; }
+      if (aCentavos(n) !== aCentavos(a ?? 0)) out[k] = Number(n);
+    } else if ((n ?? '') !== (a ?? '')) out[k] = n;
+  }
+  return out;
 }

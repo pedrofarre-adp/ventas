@@ -3,6 +3,7 @@
 import { sb, datos, miMail, urlComprobante } from '../api.js';
 import { $, $$, aviso, conBoton, errorVisible, insignia, opciones } from '../ui.js';
 import { esc, usd } from '../util.js';
+import { resumenCambios } from './correccion.js';
 
 const TITULOS = { cobro: 'Cobro por verificar', venta: 'Venta marcada “a verificar”', cambio_fecha: 'Cambio de fecha por aprobar' };
 
@@ -16,7 +17,7 @@ const CORREGIBLES = {
 };
 
 export async function verificar(raiz) {
-  raiz.innerHTML = '<h1>Verificar</h1><div id="pendientes">Cargando…</div><div id="corregir"></div>';
+  raiz.innerHTML = '<h1>Verificar</h1><div id="pendientes">Cargando…</div><div id="correcciones-closers"></div><div id="corregir"></div>';
   const filas = await datos(sb.from('pendientes_verificar').select('*').order('cargado_en'));
   $('#pendientes').innerHTML = filas.length ? filas.map((f) => `
     <section class="tarjeta pendiente" data-tipo="${f.tipo}" data-id="${f.registro_id}">
@@ -68,9 +69,33 @@ export async function verificar(raiz) {
     await verificar(raiz);
   }
 
+  // ---------------------------------------------------------------- correcciones de los closers (plan 009)
+  const cors = await datos(sb.from('correcciones_pedidas').select('*, ventas(codigo, clientes(nombre))')
+    .or('estado.eq.pendiente,and(estado.eq.aplicada,visto.eq.false)').order('creada_en'));
+  $('#correcciones-closers').innerHTML = cors.length ? cors.map((c) => `
+    <section class="tarjeta corr" data-id="${c.id}" data-estado="${c.estado}">
+      <h2>${c.estado === 'pendiente' ? 'Corrección pedida' : 'Corrección hecha'} · <b>${esc(c.ventas?.codigo || '')}</b> · ${esc(c.ventas?.clientes?.nombre || '')}</h2>
+      <p>${esc(c.hecha_por)}${c.estado === 'pendiente' ? ' pide' : ' corrigió'}: ${esc(resumenCambios(c.cambios, c.antes))}</p>
+      <p>Motivo: «${esc(c.motivo)}»</p>
+      <div class="acciones">
+        ${c.estado === 'pendiente' ? '<button type="button" class="principal cor-aprobar">Aprobar y aplicar</button> <button type="button" class="peligro cor-rechazar">Rechazar</button>'
+          : '<button type="button" class="principal cor-visto">Visto</button>'}
+        <a class="boton secundario chico" href="#/venta?id=${c.venta_id}">Ver la venta</a>
+      </div></section>`).join('') : '';
+  $$('.corr').forEach((s) => {
+    const id = Number(s.dataset.id);
+    const llamar = (e, fn, args, ok) => conBoton(e.target, async () => {
+      try { await datos(sb.rpc(fn, args)); } catch (err) { return errorVisible(err); }
+      aviso(ok); await verificar(raiz);
+    });
+    $('.cor-visto', s)?.addEventListener('click', (e) => llamar(e, 'marcar_correccion_vista', { p_id: id }, 'Listo.'));
+    $('.cor-aprobar', s)?.addEventListener('click', (e) => llamar(e, 'resolver_correccion', { p_id: id, p_aprobar: true }, 'Corrección aplicada.'));
+    $('.cor-rechazar', s)?.addEventListener('click', (e) => llamar(e, 'resolver_correccion', { p_id: id, p_aprobar: false }, 'Pedido rechazado: no cambió nada.'));
+  });
+
   // ---------------------------------------------------------------- corrección con motivo
   $('#corregir').innerHTML = `<section class="tarjeta"><h2>Corregir un dato</h2>
-    <p class="ayuda">Queda registrado quién, cuándo, el valor anterior, el nuevo y el motivo. Para cambiar montos de cuotas o el precio final hay que tocar varias filas juntas: pedíselo a Claude.</p>
+    <p class="ayuda">Queda registrado quién, cuándo, el valor anterior, el nuevo y el motivo. Para corregir precio, cuotas o intereses de una venta usá “Corregir un dato” en el detalle de la venta.</p>
     <form id="form-corregir" class="grilla">
       <label>Qué <select id="cor-tabla">${opciones(Object.entries(CORREGIBLES).map(([k, v]) => [k, v.etiqueta]))}</select></label>
       <label>N.º interno (id) <input id="cor-id" type="number" min="1"></label>
