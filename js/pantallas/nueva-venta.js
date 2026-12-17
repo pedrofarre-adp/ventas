@@ -345,7 +345,11 @@ export async function formularioVenta(raiz, opts) {
       if (nuevo) payload.cliente = { nombre: $('#cli-nombre').value, mail: opts.mailNuevo, telefono: $('#cli-tel').value };
       else payload.cliente_id = opts.cliente.id;
       const r = await datos(sb.rpc('crear_venta', { p: payload }));
-      opts.alGuardar?.(r);
+      const closerMail = payload.closer_mail ?? miMail();
+      opts.alGuardar?.(r, {
+        cliente: nuevo ? $('#cli-nombre').value.trim() : opts.cliente.nombre, total: payload.precio_final, pagoHoy: payload.pago_hoy.monto,
+        esSena: st.esSena, closerMail, closerNombre: personas.find((x) => x.mail === closerMail)?.nombre ?? estado.persona.nombre,
+      });
     });
   });
 

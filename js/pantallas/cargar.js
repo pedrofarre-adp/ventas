@@ -7,6 +7,7 @@ import { $, $$, aviso, errorVisible, insignia, ESTADOS } from '../ui.js';
 import { esc, usd, fechaCorta, normalizarCodigo, normalizarMail } from '../util.js';
 import { formularioVenta } from './nueva-venta.js';
 import { formularioCobro, puedeCobrar } from './cobro.js';
+import { paginaGracias } from './gracias.js';
 
 const debe = (v) => (v.estado === 'activa' || v.estado === 'caida') && Number(v.pendiente) > 0;
 
@@ -85,18 +86,11 @@ export async function cargar(raiz, params = {}) {
     await formularioCobro($('#cobro'), id, { alVolver: volver, alGuardar: cobroGuardado });
   }
 
-  function ventaGuardada(r) {
+  function ventaGuardada(r, info) {
     $('#paso-mail').hidden = true;
     res.innerHTML = '';
-    const ex = $('#exito');
-    ex.hidden = false;
-    ex.innerHTML = `<section class="tarjeta exito"><h1>Venta guardada: <span id="codigo-venta">${esc(r.codigo)}</span></h1>
-      <p>Con este código se busca al cliente en Slack y en todo el sistema. Lo que pagó hoy ya quedó cargado como cobro.</p>
-      ${r.a_verificar ? `<p class="aviso-inline">Quedó marcada “a verificar”: ${esc(r.motivo_a_verificar)}. Pedro o Lucas la van a revisar.</p>` : ''}
-      ${r.nivel_agencia ? `<p>Nivel de agencia: <b>${esc(r.nivel_agencia)}</b> (${r.descuento_pct}% de descuento).</p>` : ''}
-      <p><a class="boton secundario" href="#/venta?id=${r.id}">Ver la venta</a> <button type="button" class="principal" id="cargar-otra">Cargar otra cosa</button></p></section>`;
-    $('#cargar-otra').addEventListener('click', () => { $('#buscar-mail').value = ''; volver(); });
     aviso(`Venta ${r.codigo} guardada.`);
+    paginaGracias($('#exito'), r, info, { alOtra: () => { $('#buscar-mail').value = ''; volver(); } }).catch(errorVisible);
   }
 
   function cobroGuardado(r) {
@@ -106,7 +100,7 @@ export async function cargar(raiz, params = {}) {
     ex.innerHTML = `<section class="tarjeta exito"><h1>Cobro guardado: ${usd(r.monto)} de <span id="exito-codigo">${esc(r.venta_codigo)}</span></h1>
       <p>Queda “a verificar” hasta que Pedro o Lucas lo aprueben. Cuenta desde ahora para las métricas.</p>
       ${r.alerta ? `<p class="aviso-inline">Marca del sistema: ${esc(r.alerta)}</p>` : ''}
-      <p><button type="button" class="principal" id="cargar-otra">Cargar otra cosa</button> <a class="boton secundario" href="#/mis-ventas">Ir a Ventas</a></p></section>`;
+      <p><button type="button" class="principal" id="cargar-otra">Cargar otro cobro</button> <a class="boton secundario" href="#/mis-ventas">Ir a Ventas</a></p></section>`;
     $('#cargar-otra').addEventListener('click', () => { $('#buscar-mail').value = ''; volver(); });
     aviso('Cobro guardado.');
   }

@@ -137,3 +137,40 @@ export function mensajeError(e) {
   if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return 'No hay conexión con el servidor. Probá de nuevo en un rato.';
   return msg;
 }
+
+// ---------------------------------------------------------------- Cobranza, pestaña "Próximas" (plan 008, P5)
+
+/** Meses ('AAAA-MM') que tienen cuotas, de menor a mayor. */
+export function mesesDeCuotas(filas) {
+  return [...new Set(filas.map((f) => String(f.vencimiento).slice(0, 7)))].sort();
+}
+
+/** 'AAAA-MM' → 'diciembre 2026'. */
+export function nombreMes(ym) {
+  const [a, m] = ym.split('-').map(Number);
+  const n = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][m - 1];
+  return `${n} ${a}`;
+}
+
+/** Cuotas que todavía no vencieron (vencimiento >= hoy), filtradas por mes ('AAAA-MM') y closer (mail); '' = todos. Más cercanas primero. */
+export function filtrarProximas(filas, { hoy, mes = '', closer = '' }) {
+  return filas
+    .filter((f) => f.vencimiento >= hoy && (!mes || String(f.vencimiento).slice(0, 7) === mes) && (!closer || f.closer_mail === closer))
+    .sort((a, b) => a.vencimiento.localeCompare(b.vencimiento) || a.codigo.localeCompare(b.codigo) || a.numero - b.numero);
+}
+
+/** Lo que falta cobrar en total (en centavos enteros, sin errores de decimales). */
+export function totalPendiente(filas) {
+  return filas.reduce((s, f) => s + aCentavos(f.pendiente), 0) / 100;
+}
+
+/** Total a cobrar por mes: [{ mes: '2027-01', cuotas: 3, total: 411 }, …] de menor a mayor. */
+export function totalesPorMes(filas) {
+  const por = new Map();
+  for (const f of filas) {
+    const m = String(f.vencimiento).slice(0, 7);
+    const x = por.get(m) ?? { mes: m, cuotas: 0, cents: 0 };
+    x.cuotas += 1; x.cents += aCentavos(f.pendiente); por.set(m, x);
+  }
+  return [...por.values()].sort((a, b) => a.mes.localeCompare(b.mes)).map((x) => ({ mes: x.mes, cuotas: x.cuotas, total: x.cents / 100 }));
+}

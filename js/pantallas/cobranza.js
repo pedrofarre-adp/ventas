@@ -2,7 +2,7 @@
 // El closer ve las suyas; el admin ve todas y aprueba o rechaza los cambios de fecha (en "Verificar").
 import { sb, datos, miMail } from '../api.js';
 import { $, $$, aviso, conBoton, errorVisible, insignia } from '../ui.js';
-import { esc, usd, fechaCorta, hoyAR } from '../util.js';
+import { esc, usd, fechaCorta, hoyAR, mesesDeCuotas, nombreMes, filtrarProximas, totalPendiente, totalesPorMes } from '../util.js';
 
 const NOVEDADES = {
   cambio_fecha: 'Cambia la fecha',
@@ -12,7 +12,12 @@ const NOVEDADES = {
 };
 
 export async function cobranza(raiz) {
-  raiz.innerHTML = '<h1>Cobranza</h1><div id="contenido">Cargando…</div>';
+  raiz.innerHTML = `<h1>Cobranza</h1>
+    <div class="pestanas"><button type="button" class="secundario" id="tab-hoy" aria-pressed="true">Vencidas y de la semana</button>
+    <button type="button" class="secundario" id="tab-prox" aria-pressed="false">Próximas</button></div>
+    <div id="contenido">Cargando…</div>`;
+  $('#tab-prox').addEventListener('click', () => { $('#tab-hoy').setAttribute('aria-pressed', 'false'); $('#tab-prox').setAttribute('aria-pressed', 'true'); proximasCuotas(raiz); });
+  $('#tab-hoy').addEventListener('click', () => cobranza(raiz));
   const filas = await datos(sb.from('cobranza').select('*').order('vencimiento'));
   const vencidas = filas.filter((f) => f.situacion === 'vencida');
   const proximas = filas.filter((f) => f.situacion !== 'vencida');
@@ -60,4 +65,38 @@ function abrirDialogo(tr, tipo, raiz) {
     });
   });
   d.scrollIntoView({ behavior: 'smooth' });
+}
+
+// Pestaña "Próximas": todas las cuotas que todavía no vencieron, con filtro por mes y por closer.
+// Lee la vista cuotas_estado (el closer solo ve las suyas por RLS) y cruza nombres de cliente y closer.
+async function proximasCuotas(raiz) {
+  const c = $('#contenido');
+  c.textContent = 'Cargando…';
+  const [cuotas, clientes, personas] = await Promise.all([
+    datos(sb.from('cuotas_estado').select('*').eq('pagada', false).eq('estado_venta', 'activa').order('vencimiento')),
+    datos(sb.from('clientes').select('id, nombre, mail')),
+    datos(sb.from('personas_equipo').select('mail, nombre')),
+  ]);
+  const cli = new Map(clientes.map((x) => [x.id, x]));
+  const per = new Map(personas.map((x) => [x.mail, x.nombre]));
+  const hoy = hoyAR();
+  const todas = filtrarProximas(cuotas, { hoy });
+  const meses = mesesDeCuotas(todas);
+  const closers = [...new Set(todas.map((f) => f.closer_mail))].sort();
+  c.innerHTML = `<section class="tarjeta"><h2>Próximas cuotas</h2>
+    <div class="filtros"><label>Mes <select id="f-mes"><option value="">Todos</option>${meses.map((m) => `<option value="${m}">${esc(nombreMes(m))}</option>`).join('')}</select></label>
+    <label>Closer <select id="f-closer"><option value="">Todos</option>${closers.map((m) => `<option value="${esc(m)}">${esc(per.get(m) || m)}</option>`).join('')}</select></label></div>
+    <p id="prox-total" class="ayuda"></p><div id="prox-lista"></div></section>`;
+  const pintar = () => {
+    const lista = filtrarProximas(cuotas, { hoy, mes: $('#f-mes').value, closer: $('#f-closer').value });
+    $('#prox-total').innerHTML = `<b>${lista.length}</b> cuotas · a cobrar <b id="prox-suma">${usd(totalPendiente(lista))}</b>`
+      + (!$('#f-mes').value && lista.length ? ' · ' + totalesPorMes(lista).map((m) => `${esc(nombreMes(m.mes))}: ${usd(m.total)}`).join(' · ') : '');
+    $('#prox-lista').innerHTML = lista.length ? `<table class="tabla"><thead><tr><th>Vence</th><th>Venta</th><th>Cliente</th><th>Closer</th><th>Cuota</th><th>Falta</th></tr></thead><tbody>
+      ${lista.map((f) => `<tr data-cuota="${f.cuota_id}"><td>${fechaCorta(f.vencimiento)}</td><td><a href="#/venta?id=${f.venta_id}"><b>${esc(f.codigo)}</b></a></td>
+        <td>${esc(cli.get(f.cliente_id)?.nombre || '')}</td><td>${esc(per.get(f.closer_mail) || f.closer_mail)}</td><td>${f.numero}/${f.total_cuotas}</td><td>${usd(f.pendiente)}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="ayuda">No hay cuotas próximas con ese filtro.</p>';
+  };
+  $('#f-mes').addEventListener('change', pintar);
+  $('#f-closer').addEventListener('change', pintar);
+  pintar();
 }
