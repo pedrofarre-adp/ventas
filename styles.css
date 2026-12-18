@@ -98,4 +98,9 @@ ul.notas { list-style: none; padding: 0; margin: 0 0 1rem; }
 ul.notas li { border-left: 3px solid #8b5cf6; padding: .35rem 0 .35rem .7rem; margin-bottom: .6rem; }
 ul.notas li small { color: #6b7280; }
 ul.notas li p { margin: .2rem 0 0; white-space: pre-wrap; }
+ol.historial { list-style: none; padding: 0; margin: .6rem 0 0; }
+ol.historial li { border-left: 3px solid #9ca3af; padding: .3rem 0 .3rem .7rem; margin-bottom: .7rem; }
+ol.historial li small { color: #6b7280; }
+ol.historial .linea { color: #374151; font-size: .92em; }
+ol.historial .h-motivo { color: #6b7280; font-size: .92em; }
 #form-nota textarea { width: 100%; max-width: 48rem; display: block; margin: .3rem 0 .6rem; }

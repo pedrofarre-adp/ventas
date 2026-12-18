@@ -6,12 +6,14 @@ import { cargar } from './pantallas/cargar.js';
 import { misVentas, detalleVenta } from './pantallas/mis-ventas.js';
 import { cobranza } from './pantallas/cobranza.js';
 import { verificar } from './pantallas/verificar.js';
+import { actividad } from './pantallas/actividad.js';
 
 const RUTAS = {
   '/cargar': { texto: 'Cargar', f: cargar },
   '/mis-ventas': { texto: 'Ventas', f: misVentas },
   '/cobranza': { texto: 'Cobranza', f: cobranza },
   '/verificar': { texto: 'Verificar', f: verificar, admin: true },
+  '/actividad': { texto: 'Actividad', f: actividad, admin: true },
   '/venta': { f: detalleVenta },
   // Direcciones viejas (antes del plan 007): llevan a "Cargar".
   '/nueva-venta': { f: cargar },

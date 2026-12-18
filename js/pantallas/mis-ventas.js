@@ -5,6 +5,7 @@ import { seccionCorreccion } from './correccion.js';
 import { $, $$, aviso, errorVisible, insignia, ESTADOS } from '../ui.js';
 import { esc, usd, fechaCorta } from '../util.js';
 import { cuadroPago } from '../cuadro_pago.js';
+import { textoMovimiento, fechaHoraAR } from '../historial.js';
 
 export async function misVentas(raiz) {
   raiz.innerHTML = `<h1>${esAdmin() ? 'Ventas' : 'Mis ventas'}</h1>
@@ -72,9 +73,11 @@ export async function detalleVenta(raiz, params) {
         <td>${esc(c.alerta || '')}</td>
         <td>${htmlComprobante(c)}</td></tr>`).join('')}</tbody></table>` : '<p>Todavía no hay cobros.</p>'}</section>
     ${htmlNotas(notas, puedeAnotar(v))}
+    <div id="caja-historial"></div>
     ${nov.length ? `<section class="tarjeta"><h2>Novedades</h2><ul>${nov.map((n) => `<li>${fechaCorta(n.creada_en)} · ${esc(TIPOS[n.tipo])}${n.fecha_propuesta ? ' → ' + fechaCorta(n.fecha_propuesta) : ''} (${esc(n.estado)}) ${esc(n.nota || '')}</li>`).join('')}</ul></section>` : ''}
     <div id="caja-correccion"></div>
     <p><a href="#/mis-ventas">← Volver a la lista</a></p>`;
+  if (puedeAnotar(v)) cargarHistorial(raiz, $('#caja-historial'), id);   // sin esperar: el resto del detalle ya funciona
   await seccionCorreccion($('#caja-correccion'), id, () => detalleVenta(raiz, params));
   // Los comprobantes los ve todo el equipo (plan 007, R6). El enlace dura 5 minutos: se pide al hacer clic.
   $$('.ver-comprobante').forEach((b) => b.addEventListener('click', async () => {
@@ -99,6 +102,24 @@ export async function detalleVenta(raiz, params) {
       if (boton.isConnected) boton.disabled = false;
     }
   });
+}
+
+/** Un movimiento como <li> (todo el texto escapado). Lo usan el historial de la venta y la pantalla Actividad. */
+export function htmlMovimiento(ev) {
+  const t = textoMovimiento(ev);
+  return `<small>${esc(fechaHoraAR(ev.cuando))}</small><div>${esc(t.titulo)}</div>${t.lineas.filter(Boolean).map((l) => `<div class="linea">${esc(l)}</div>`).join('')}${t.motivo ? `<div class="h-motivo"><i>Motivo: «${esc(t.motivo)}»</i></div>` : ''}`;
+}
+
+/** Tarjeta "Historial" (plan 012): todo lo que pasó con la venta, del más viejo al más nuevo. Solo lectura. */
+async function cargarHistorial(raiz, caja, id) {
+  try {
+    const eventos = await datos(sb.rpc('historial_venta', { p_venta: id }));
+    if (!raiz.contains(caja)) return;     // la persona ya se fue a otra pantalla
+    caja.innerHTML = `<details class="tarjeta" id="historial"><summary>Historial de la venta (${eventos.length} ${eventos.length === 1 ? 'movimiento' : 'movimientos'})</summary>
+      <ol class="historial">${eventos.map((e) => `<li>${htmlMovimiento(e)}</li>`).join('')}</ol></details>`;
+  } catch {
+    if (raiz.contains(caja)) caja.innerHTML = '<section class="tarjeta" id="historial"><p class="ayuda">No pude cargar el historial.</p></section>';
+  }
 }
 
 /** ¿Esta persona puede dejar notas en esta venta? El closer de la venta y los admins (plan 011, Q7). */
