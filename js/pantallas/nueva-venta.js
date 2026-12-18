@@ -303,8 +303,8 @@ export async function formularioVenta(raiz, opts) {
     if (nuevo && $('#cli-tel').value.replace(/\D/g, '').length < 8) f[1].push('Falta el teléfono del cliente (con código de país).');
     if (st.producto === 'cuenta_individual' && !st.rango) f[2].push('Elegí la facturación mensual del cliente.');
     if (st.producto === 'plan_agencia' && st.cuentas.some((c) => !c.nombre.trim() || !c.rango)) f[2].push('Cada cuenta de la agencia necesita nombre y facturación.');
-    if (st.modalidad === 'mensual' && !(Number(st.fee) > 0)) f[2].push('Falta el fee de implementación.');
     if (aCentavos(st.precioFinal) <= 0) f[3].push('Falta el precio final.');
+    if (st.modalidad === 'mensual' && !(Number(st.fee) > 0)) f[3].push('Falta el fee de implementación.');
     const pago = problemasPagoHoy({ precio: st.precioFinal, pagoHoy: st.pagoHoy, esSena: st.esSena, fechaResto: st.fechaResto, fechaProxima: st.fechaProxima, nCuotas: st.nCuotas, recurrencia: st.recurrencia, hoy, cuotas: [] });
     f[4].push(...pago);
     if (!$('#pago-archivo').files.length) f[4].push('Falta el comprobante de lo que pagó hoy.');
