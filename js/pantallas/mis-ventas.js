@@ -39,14 +39,15 @@ export function urlFunnelUp(vinculo) {
 export async function detalleVenta(raiz, params) {
   const id = Number(params.id);
   raiz.innerHTML = '<div id="detalle">Cargando…</div>';
-  const [[v], cuotas, cobros, novedades, [vinculo], [fila], cuentas] = await Promise.all([
+  const [[v], cuotas, cobros, novedades, [vinculo], [fila], cuentas, notas] = await Promise.all([
     datos(sb.from('saldo_ventas').select('*').eq('venta_id', id)),
     datos(sb.from('cuotas_estado').select('*').eq('venta_id', id).order('numero')),
-    datos(sb.from('cobros').select('id, monto, fecha, medio, es_sena, verificacion, alerta, motivo_verificacion, cargado_por, comprobante_path').eq('venta_id', id).order('fecha')),
+    datos(sb.from('cobros').select('id, monto, fecha, medio, es_sena, verificacion, alerta, motivo_verificacion, cargado_por, comprobante_path, comprobante_url').eq('venta_id', id).order('fecha')),
     datos(sb.from('novedades_cuota').select('tipo, nota, fecha_propuesta, estado, creada_en, cuota_id').order('creada_en', { ascending: false })),
     datos(sb.from('funnelup_vinculo').select('contacto_id, oportunidad_id').eq('venta_id', id)),
     datos(sb.from('ventas').select('producto, modalidad, plazo, meses, rango_facturacion, nivel_agencia, descuento_pct, precio_esperado, interes_pct, fee_implementacion, precio_final, cantidad_cuotas, vendida_en').eq('id', id)),
     datos(sb.from('venta_cuentas').select('nombre_cuenta, rango_facturacion, tarifa_mes').eq('venta_id', id).order('id')),
+    datos(sb.from('notas_venta').select('texto, escrita_por, creada_en').eq('venta_id', id).order('creada_en')),
   ]);
   if (!v) { $('#detalle').innerHTML = '<p>No encontré esa venta.</p>'; return; }
   const tarifaMes = fila ? await tarifaDeLaVenta(fila) : null;
@@ -69,7 +70,8 @@ export async function detalleVenta(raiz, params) {
       ${cobros.map((c) => `<tr><td>${fechaCorta(c.fecha)}</td><td>${usd(c.monto)}${c.es_sena ? ' (seña)' : ''}</td><td>${esc(c.medio)}</td>
         <td>${insignia(c.verificacion.replace('_', ' '), c.verificacion === 'aprobado' ? 'ok' : c.verificacion === 'rechazado' ? 'mal' : 'aviso')}${c.motivo_verificacion ? ` <small>${esc(c.motivo_verificacion)}</small>` : ''}</td>
         <td>${esc(c.alerta || '')}</td>
-        <td>${c.comprobante_path ? `<button type="button" class="chico ver-comprobante" data-ruta="${esc(c.comprobante_path)}">Ver comprobante</button>` : '—'}</td></tr>`).join('')}</tbody></table>` : '<p>Todavía no hay cobros.</p>'}</section>
+        <td>${htmlComprobante(c)}</td></tr>`).join('')}</tbody></table>` : '<p>Todavía no hay cobros.</p>'}</section>
+    ${htmlNotas(notas, puedeAnotar(v))}
     ${nov.length ? `<section class="tarjeta"><h2>Novedades</h2><ul>${nov.map((n) => `<li>${fechaCorta(n.creada_en)} · ${esc(TIPOS[n.tipo])}${n.fecha_propuesta ? ' → ' + fechaCorta(n.fecha_propuesta) : ''} (${esc(n.estado)}) ${esc(n.nota || '')}</li>`).join('')}</ul></section>` : ''}
     <div id="caja-correccion"></div>
     <p><a href="#/mis-ventas">← Volver a la lista</a></p>`;
@@ -78,6 +80,55 @@ export async function detalleVenta(raiz, params) {
   $$('.ver-comprobante').forEach((b) => b.addEventListener('click', async () => {
     try { window.open(await urlComprobante(b.dataset.ruta), '_blank', 'noopener'); } catch (e) { errorVisible(e); }
   }));
+  // Notas posteriores a la venta (plan 011).
+  $('#form-nota')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const caja = $('#nota-texto');
+    const boton = $('#guardar-nota');
+    const texto = caja.value.trim();
+    if (!texto) { aviso('Escribí la nota antes de guardarla.', 'error'); return; }
+    boton.disabled = true;
+    try {
+      await datos(sb.rpc('agregar_nota', { p_venta: id, p_texto: texto }));
+      caja.value = '';
+      aviso('Nota guardada.', 'ok');
+      await detalleVenta(raiz, params);
+    } catch (e) {
+      errorVisible(e);
+    } finally {
+      if (boton.isConnected) boton.disabled = false;
+    }
+  });
+}
+
+/** ¿Esta persona puede dejar notas en esta venta? El closer de la venta y los admins (plan 011, Q7). */
+function puedeAnotar(v) {
+  return esAdmin() || v.closer_mail === miMail();
+}
+
+/**
+ * La celda "Comprobante" de un cobro. Hay dos clases de comprobante:
+ *  - comprobante_path: un archivo nuestro en Supabase. Se pide un enlace temporal al hacer clic.
+ *  - comprobante_url: una dirección de FunnelUp (el histórico migrado). Se abre derecho, no hay archivo que pedir.
+ */
+export function htmlComprobante(c) {
+  if (c.comprobante_path) return `<button type="button" class="chico ver-comprobante" data-ruta="${esc(c.comprobante_path)}">Ver comprobante</button>`;
+  if (c.comprobante_url) return `<a class="chico boton secundario ver-comprobante-web" href="${esc(c.comprobante_url)}" target="_blank" rel="noopener">Ver en FunnelUp</a>`;
+  return '—';
+}
+
+/** Las notas posteriores a la venta, de la más vieja a la más nueva, y el cuadro para agregar una. */
+export function htmlNotas(notas, puede) {
+  return `<section class="tarjeta" id="notas-venta"><h2>Notas de seguimiento</h2>
+    ${notas.length
+      ? `<ul class="notas">${notas.map((n) => `<li><small>${fechaCorta(n.creada_en)} · ${esc(n.escrita_por)}</small><p>${esc(n.texto)}</p></li>`).join('')}</ul>`
+      : '<p>Todavía no hay notas de seguimiento.</p>'}
+    ${puede
+      ? `<form id="form-nota"><label for="nota-texto">Agregar una nota (queda con tu nombre y la fecha; después no se puede editar)</label>
+           <textarea id="nota-texto" rows="3" maxlength="4000" placeholder="Ej.: pactamos la cuota 2 para el 10/1, avisó por WhatsApp."></textarea>
+           <button type="submit" class="boton principal" id="guardar-nota">Guardar nota</button></form>`
+      : '<p><small>Solo el closer de esta venta y los administradores pueden agregar notas.</small></p>'}
+  </section>`;
 }
 
 /** Tarifa por mes del tramo de una cuenta individual, la vigente el día de la venta (null si es custom o no hay). */

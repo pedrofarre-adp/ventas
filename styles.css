@@ -92,3 +92,10 @@ tr.clic:hover { background:#f1f5f9; }
 @keyframes g-sube { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
 @keyframes g-aro { 0% { transform:scale(1); opacity:.9; } 100% { transform:scale(3.2); opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .gracias .g-titulo, .gracias .g-sub { animation:none; } .gracias .g-aro { animation:none !important; } }
+
+/* Notas de seguimiento de una venta (plan 011). */
+ul.notas { list-style: none; padding: 0; margin: 0 0 1rem; }
+ul.notas li { border-left: 3px solid #8b5cf6; padding: .35rem 0 .35rem .7rem; margin-bottom: .6rem; }
+ul.notas li small { color: #6b7280; }
+ul.notas li p { margin: .2rem 0 0; white-space: pre-wrap; }
+#form-nota textarea { width: 100%; max-width: 48rem; display: block; margin: .3rem 0 .6rem; }
