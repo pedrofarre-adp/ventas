@@ -18,8 +18,12 @@ const CORREGIBLES = {
 
 export async function verificar(raiz) {
   raiz.innerHTML = '<h1>Verificar</h1><div id="pendientes">Cargando…</div><div id="correcciones-closers"></div><div id="corregir"></div>';
+  const cajaPend = $('#pendientes', raiz);
+  // Si mientras se esperaba a la base el usuario se fue a otra pantalla (o esta se volvió a dibujar), no se sigue.
+  const sigueEnPantalla = () => raiz.contains(cajaPend);
   const filas = await datos(sb.from('pendientes_verificar').select('*').order('cargado_en'));
-  $('#pendientes').innerHTML = filas.length ? filas.map((f) => `
+  if (!sigueEnPantalla()) return;
+  cajaPend.innerHTML = filas.length ? filas.map((f) => `
     <section class="tarjeta pendiente" data-tipo="${f.tipo}" data-id="${f.registro_id}">
       <h2>${esc(TITULOS[f.tipo])} · <b>${esc(f.codigo)}</b> · ${esc(f.cliente)}</h2>
       <p>Closer ${esc(f.closer_mail)} · ${usd(f.monto)} · ${esc(f.detalle || '')}</p>
@@ -72,6 +76,7 @@ export async function verificar(raiz) {
   // ---------------------------------------------------------------- correcciones de los closers (plan 009)
   const cors = await datos(sb.from('correcciones_pedidas').select('*, ventas(codigo, clientes(nombre))')
     .or('estado.eq.pendiente,and(estado.eq.aplicada,visto.eq.false)').order('creada_en'));
+  if (!sigueEnPantalla()) return;
   $('#correcciones-closers').innerHTML = cors.length ? cors.map((c) => `
     <section class="tarjeta corr" data-id="${c.id}" data-estado="${c.estado}">
       <h2>${c.estado === 'pendiente' ? 'Corrección pedida' : 'Corrección hecha'} · <b>${esc(c.ventas?.codigo || '')}</b> · ${esc(c.ventas?.clientes?.nombre || '')}</h2>
